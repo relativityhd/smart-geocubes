@@ -3,12 +3,17 @@
 import importlib.util
 import logging
 import sys
-from collections import namedtuple
+from collections import Counter, namedtuple
+from dataclasses import dataclass
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 import xarray as xr
+from odc.geo import CRS, Resolution
 from odc.geo.geobox import GeoBox
 from odc.geo.geom import Geometry
+
+from smart_geocubes.core.patches import PatchIndex
 
 if TYPE_CHECKING:
     try:
@@ -149,3 +154,52 @@ def _add_cartopy_features(ax: "plt.Axes"):
     gl = ax.gridlines(draw_labels=True)  # ty:ignore[unresolved-attribute]
     gl.top_labels = False
     gl.right_labels = False
+
+
+def _human_bytes(num_bytes: int) -> str:
+    size = float(num_bytes)
+    for unit in ["B", "KB", "MB", "GB", "TB"]:
+        if size < 1000:
+            return f"{size:.2f} {unit}"
+        size /= 1000
+    return f"{size:.2f} PB"
+
+
+@dataclass(frozen=True)
+class _DownloadEstimate:
+    patches: list[PatchIndex]
+    res: Resolution
+    crs: CRS
+    variable_bytes: dict[str, int]
+
+    @cached_property
+    def avg_patch_px(self) -> int:
+        if len(self.patches) == 0:
+            return 0
+        pixel_area = abs(self.res.x * self.res.y)
+        patch_px = [p.geometry.to_crs(self.crs).area / pixel_area for p in self.patches]
+        avg_patch_px = sum(patch_px) / len(self.patches)
+        return round(avg_patch_px)
+
+    @cached_property
+    def bytes_per_pixel(self) -> int:
+        return sum(self.variable_bytes.values())
+
+    @cached_property
+    def total_bytes(self) -> int:
+        return self.avg_patch_px * self.bytes_per_pixel * len(self.patches)
+
+    def log_msg(self, formula: bool = False) -> str:
+        total_bytes_human = _human_bytes(self.total_bytes)
+        if formula:
+            if len(self.variable_bytes) > 3:
+                n_vars_of_bytesize = Counter(self.variable_bytes.values())
+                vb = " + ".join(f"{n} x {bsize} B" for bsize, n in n_vars_of_bytesize.items())
+            else:
+                vb = " + ".join(f"{var}: {bsize} B" for var, bsize in self.variable_bytes.items())
+            bpp = f"({vb} = {self.bytes_per_pixel} B/px)"
+            n_pixel = f"{self.avg_patch_px:,} px/patch"
+            n_patch = f"{len(self.patches)} patches"
+            return f"Estimated download size: {n_patch} x {n_pixel} x {bpp} = {total_bytes_human}"
+        else:
+            return f"Estimated download size: {total_bytes_human}"

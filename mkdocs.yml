@@ -15,6 +15,7 @@ nav:
       - How does it work?: how_it_works.md
       - Architecture: architecture.md
       - Download Backends: backends.md
+      - Dataset Examples: datasets.md
       - Add your own dataset: custom-accessor.md
       - Contribute: contribute.md
 

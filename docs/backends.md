@@ -48,3 +48,4 @@ The Gantt chart below shows the same three-patch workload as above, but on `Thre
 
 `ThreadedBackend` is the default and the recommended choice for most workloads: it has proven stable and gives higher download throughput by overlapping network I/O with disk writes.
 Prefer `SimpleBackend` when you need deterministic, easy-to-debug behavior, when you're distributing work across processes rather than threads, or when you're stuck on Python 3.12.
+It can also help with rate-limited sources, e.g. Google Earth Engine.

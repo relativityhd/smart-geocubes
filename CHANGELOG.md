@@ -9,6 +9,8 @@ All notable changes to this project will be documented in this file.
 - Fixed backends failing when a downloaded patch contains variables the datacube does not store.
 - `GEEMosaicAccessor.download_patch` now filters variables before downloading, so datasets that use only a subset of a collection's bands no longer download all of them.
 - Correctly catch interpreter shutdowns in threading module.
+- Add `estimate_download_size` to the accessors base class.
+- Add a dedicated code examples documentation page for each dataset.
 
 ## v0.1.6
 

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, ClassVar, Literal, TypedDict, Unpack, cast
 
 import geopandas as gpd
 import icechunk
+import numpy as np
 import odc.geo.xr
 import pandas as pd
 import xarray as xr
@@ -20,7 +21,12 @@ from zarr.core.sync import sync
 from smart_geocubes.backends import SimpleBackend, ThreadedBackend
 from smart_geocubes.core.patches import PatchIndex
 from smart_geocubes.core.toi import TOI, _repr_toi
-from smart_geocubes.core.utils import _check_python_version, _geobox_repr, _geometry_repr
+from smart_geocubes.core.utils import (
+    _check_python_version,
+    _DownloadEstimate,
+    _geobox_repr,
+    _geometry_repr,
+)
 
 if TYPE_CHECKING:
     try:
@@ -408,6 +414,31 @@ class RemoteAccessor(ABC):
                     xrcube_aoi = xrcube_aoi.load()
         return xrcube_aoi
 
+    def _soi(self, aoi: Geometry | gpd.GeoDataFrame, toi: TOI) -> str:
+        # string of interest
+        if isinstance(aoi, gpd.GeoDataFrame):
+            soi = f"GeoDataFrame {aoi.shape[0]} geometries" + (f" @ {_repr_toi(toi)}" if toi is not None else "")
+        else:
+            soi = f"{_geometry_repr(aoi)}" + (f" @ {_repr_toi(toi)}" if toi is not None else "")
+        return soi
+
+    def _new_patches(self, aoi: Geometry | GeoBox | gpd.GeoDataFrame, toi: TOI) -> list[PatchIndex]:
+        if isinstance(aoi, GeoBox):
+            aoi = aoi.extent
+
+        soi = self._soi(aoi, toi)
+        adjacent_patches = self.adjacent_patches(aoi, toi)
+        if not adjacent_patches:
+            logger.error(f"{soi}: No adjacent patches found: {adjacent_patches=}")
+            raise ValueError("No adjacent patches found - is the provided aoi and toi correct?")
+
+        loaded_patches = self.loaded_patches()
+
+        new_patches = [patch for patch in adjacent_patches if patch.id not in loaded_patches]
+
+        logger.debug(f"{soi}:  {len(adjacent_patches)=} & {len(loaded_patches)=} -> {len(new_patches)=} to download")
+        return new_patches
+
     def procedural_download(self, aoi: Geometry | GeoBox | gpd.GeoDataFrame, toi: TOI):
         """Download tiles procedurally.
 
@@ -423,35 +454,63 @@ class RemoteAccessor(ABC):
                 If a GeoDataFrame is provided, it will use the geometries of the geodataframe.
             toi (TOI): The time of interest to download.
 
-        Raises:
-            ValueError: If no adjacent tiles are found. This can happen if the geobox is out of the dataset bounds.
-            ValueError: If not all downloads were successful.
-
         """
         if isinstance(aoi, GeoBox):
             aoi = aoi.extent
+        soi = self._soi(aoi, toi)
 
-        if isinstance(aoi, gpd.GeoDataFrame):
-            soi = f"GeoDataFrame {aoi.shape[0]} geometries" + (f" @ {_repr_toi(toi)}" if toi is not None else "")
-        else:
-            soi = f"{_geometry_repr(aoi)}" + (f" @ {_repr_toi(toi)}" if toi is not None else "")
-
-        adjacent_patches = self.adjacent_patches(aoi, toi)
-        # interest-string
-        if not adjacent_patches:
-            logger.error(f"{soi}: No adjacent patches found: {adjacent_patches=}")
-            raise ValueError("No adjacent patches found - is the provided aoi and toi correct?")
-
-        loaded_patches = self.loaded_patches()
-
-        new_patches = [patch for patch in adjacent_patches if patch.id not in loaded_patches]
-
-        logger.debug(f"{soi}:  {len(adjacent_patches)=} & {len(loaded_patches)=} -> {len(new_patches)=} to download")
+        new_patches = self._new_patches(aoi, toi)
         if not new_patches:
             return
 
+        assert self.extent.crs is not None
+        estimate = _DownloadEstimate(
+            patches=new_patches,
+            res=self.extent.resolution,
+            crs=self.extent.crs,
+            variable_bytes={c: np.dtype(self._channels_encoding[c]["dtype"]).itemsize for c in self.channels},
+        )
+        logger.info(f"{soi}: {estimate.log_msg()}")
+
         # This raises Errors if anything goes wrong -> we want to propagate
         self.backend.submit(new_patches)
+
+    def estimate_download_size(
+        self, aoi: Geometry | GeoBox | gpd.GeoDataFrame, toi: TOI = None, log: bool = True
+    ) -> int:
+        """Estimate the download size for the given AOI and TOI.
+
+        Args:
+            aoi (Geometry | GeoBox | gpd.GeoDataFrame): The reference geometry, geobox or reference geodataframe
+            toi (TOI): The time of interest to download.
+            log (bool, optional): If the estimated download size should be logged. Defaults to True.
+
+        Returns:
+            int: The estimated download size in bytes.
+
+        """
+        self.assert_created()
+        if toi is not None:
+            self.assert_temporal_cube()
+        if isinstance(aoi, GeoBox):
+            aoi = aoi.extent
+        if self.extent.crs != aoi.crs and self.extent.crs is not None:
+            aligned_aoi = aoi.to_crs(self.extent.crs)
+        else:
+            aligned_aoi = aoi
+        assert self.extent.crs is not None
+        missing = self._new_patches(aligned_aoi, toi)
+        missing_estimate = _DownloadEstimate(
+            patches=missing,
+            res=self.extent.resolution,
+            crs=self.extent.crs,
+            variable_bytes={c: np.dtype(self._channels_encoding[c]["dtype"]).itemsize for c in self.channels},
+        )
+
+        if log:
+            logger.info(missing_estimate.log_msg(formula=True))
+
+        return missing_estimate.total_bytes
 
     @abstractmethod
     def adjacent_patches(self, roi: Geometry | GeoBox | gpd.GeoDataFrame, toi: TOI) -> list[PatchIndex]:
