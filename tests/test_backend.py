@@ -9,8 +9,9 @@ needed. The write-path tests use FakeGEEAccessor (see conftest.py) for a real,
 local-filesystem icechunk store.
 """
 
+import logging
 import threading
-from typing import cast
+from typing import ClassVar, cast
 
 import icechunk
 import numpy as np
@@ -18,10 +19,30 @@ import odc.geo.xr
 import pytest
 import xarray as xr
 import zarr
+from conftest import FakeGEEAccessor, patch_value
 from numpy.testing import assert_array_equal
 
 from smart_geocubes.backends.simple import SimpleBackend
 from smart_geocubes.core.patches import PatchIndex
+
+BACKEND_LOGGER = "smart_geocubes.core.backend"
+
+
+class ExtraVarFakeGEEAccessor(FakeGEEAccessor):
+    """FakeGEEAccessor whose patches carry a variable the datacube does not store."""
+
+    def download_patch(self, idx: PatchIndex) -> xr.Dataset:
+        patch = super().download_patch(idx)
+        patch["extra_band"] = patch["value"] * 0 - 1
+        return patch
+
+
+class TwoChannelFakeGEEAccessor(FakeGEEAccessor):
+    """FakeGEEAccessor whose datacube stores two channels, "a" and "b"."""
+
+    channels: ClassVar[list] = ["a", "b"]
+    _channels_meta: ClassVar[dict] = {"a": {}, "b": {}}
+    _channels_encoding: ClassVar[dict] = {"a": {"dtype": "float32"}, "b": {"dtype": "float32"}}
 
 
 def _make_idx(id_: str = "p1") -> PatchIndex:
@@ -54,6 +75,14 @@ def _read_all(arr: zarr.Array) -> np.ndarray:
     # though. The codebase works around the same zarr-typeshed limitation elsewhere,
     # see e.g. `_write_patch_variable` in src/smart_geocubes/core/backend.py.
     return cast(np.ndarray, arr[:])
+
+
+def _make_patch(accessor, patch_id: str = "test-patch", **variables: float) -> xr.Dataset:
+    # A full-extent patch with one constant-valued data variable per keyword.
+    base = odc.geo.xr.xr_zeros(accessor.extent, dtype="float32", always_yx=True)
+    patch = xr.Dataset({name: base + value for name, value in variables.items()})
+    patch.attrs["patch_id"] = patch_id
+    return patch
 
 
 # --- _download_from_source_with_retries -------------------------------------------
@@ -149,21 +178,74 @@ def test_write_patch_variable_preserves_existing_data_under_nan_borders(make_fak
     assert_array_equal(result[1:, 1:], 42.0)  # interior: overwritten
 
 
+# --- _variables_to_write: patches whose variables differ from the datacube ---------
+
+
+@pytest.mark.parametrize("backend", ["simple", "threaded"])
+def test_write_patch_with_extra_variable_succeeds(tmp_path, backend):
+    # Regression test: writing used to fail when a downloaded patch contained a
+    # variable the datacube does not store.
+    storage = icechunk.local_filesystem_storage(str(tmp_path / "extra.icechunk"))
+    accessor = ExtraVarFakeGEEAccessor(storage, backend=backend)
+    accessor.create()
+
+    ds = accessor.load(accessor.extent, persist=True)
+
+    assert sorted(accessor.loaded_patches()) == ["0-0", "0-1", "1-0", "1-1"]
+    assert "extra_band" not in ds.data_vars
+    assert np.all(ds.value.values[:10, :10] == patch_value("0-0"))
+    assert np.all(ds.value.values[10:, 10:] == patch_value("1-1"))
+
+
+def test_variables_to_write_warns_on_extra_and_missing(tmp_path, caplog):
+    storage = icechunk.local_filesystem_storage(str(tmp_path / "two.icechunk"))
+    accessor = TwoChannelFakeGEEAccessor(storage, backend="simple")
+    accessor.create()
+    zcube = _open_writable_zcube(accessor.repo.writable_session("main"))
+    patch = _make_patch(accessor, a=1.0, extra_band=2.0)
+
+    with caplog.at_level(logging.WARNING, logger=BACKEND_LOGGER):
+        variables = accessor.backend._variables_to_write(zcube, patch, "test-patch")
+
+    assert variables == ["a"]
+    messages = [r.getMessage() for r in caplog.records if r.name == BACKEND_LOGGER and r.levelno >= logging.WARNING]
+    assert any("extra variables ['extra_band']" in m for m in messages)
+    assert any("does not provide datacube variables ['b']" in m for m in messages)
+    # Coordinate arrays stored in the cube (x, y, spatial_ref) must not be reported.
+    assert not any("spatial_ref" in m for m in messages)
+
+
+def test_variables_to_write_raises_when_no_overlap(make_fake_accessor):
+    accessor = make_fake_accessor()
+    accessor.create()
+    zcube = _open_writable_zcube(accessor.repo.writable_session("main"))
+    patch = _make_patch(accessor, not_a_real_channel=1.0)
+
+    with pytest.raises(RuntimeError, match="none of the datacube's variables") as excinfo:
+        accessor.backend._variables_to_write(zcube, patch, "test-patch")
+
+    # Lists the cube's data variables only, not its coordinate arrays.
+    assert "['value']" in str(excinfo.value)
+
+
 # --- ThreadedBackend: crash handling and lifecycle ----------------------------------
 
 
-def test_threaded_backend_write_failure_surfaces_and_does_not_mark_loaded(make_fake_accessor):
+def test_threaded_backend_write_failure_surfaces_and_does_not_mark_loaded(make_fake_accessor, monkeypatch):
     accessor = make_fake_accessor(backend="threaded")
     accessor.create()
 
-    # A patch with an unknown data variable: writing it fails inside the writing_pool.
-    bad_var = odc.geo.xr.xr_zeros(accessor.extent, dtype="float32", always_yx=True)
-    bad_patch = xr.Dataset({"not_a_real_channel": bad_var})
-    bad_patch.attrs["patch_id"] = "bad-patch"
+    # A valid patch whose write fails inside the writing_pool.
+    def failing_write(*args, **kwargs):
+        raise OSError("simulated write failure")
 
-    with pytest.raises(RuntimeError, match="failed"):
-        accessor.backend._write_patch(bad_patch)
+    monkeypatch.setattr(accessor.backend, "_write_patch_variable", failing_write)
+    patch = _make_patch(accessor, "bad-patch", value=1.0)
 
+    with pytest.raises(RuntimeError, match=r"Writing patch bad-patch failed\.") as excinfo:
+        accessor.backend._write_patch(patch)
+
+    assert isinstance(excinfo.value.__cause__, OSError)
     assert accessor.loaded_patches() == []
 
 

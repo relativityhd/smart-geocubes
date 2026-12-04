@@ -271,6 +271,25 @@ class DownloadBackend(abc.ABC):
         zcube[var][target] = data  # ty:ignore[invalid-assignment]
         self._log_event(f"end_write_{var}", patch_id)
 
+    def _variables_to_write(self, zcube: zarr.Group, patch: xr.Dataset, patch_id: str) -> list[str]:
+        # Checking which variables to write and warns about missing or extra variables
+        patch_vars = set(patch.data_vars)
+        variables = [var for var in zcube.array_keys() if var in patch_vars]
+        missing = set(zcube.array_keys()) - patch_vars - set(patch.coords)
+        extra = patch_vars - set(zcube.array_keys()) - set(patch.coords)
+        if extra:
+            logger.warning(
+                f"{patch_id=}: patch contains extra variables {sorted(extra)}, which increases download time."
+            )
+        if missing:
+            logger.warning(f"{patch_id=}: patch does not provide datacube variables {sorted(missing)}.")
+        if not variables:
+            raise RuntimeError(
+                f"Writing patch {patch_id} failed: the patch contains none of the datacube's variables"
+                f" {sorted(set(zcube.array_keys()) - set(patch.coords))}."
+            )
+        return variables
+
     def _download_from_source_with_retries(self, idx: PatchIndex) -> xr.Dataset:
         # Also handles download errors properly
         logger.debug(f"Downloading patch {idx.id}...")

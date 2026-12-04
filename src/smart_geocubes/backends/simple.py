@@ -28,8 +28,7 @@ class SimpleBackend(DownloadBackend):
 
         target = self._get_target_slice(patch)
 
-        for var in patch.data_vars:
-            assert isinstance(var, str)
+        for var in self._variables_to_write(zcube, patch, patch_id):
             self._write_patch_variable(zcube, patch[var].data, var, target, patch_id)
 
         loaded_patches.append(patch_id)

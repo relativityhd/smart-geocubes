@@ -130,8 +130,7 @@ class ThreadedBackend(DownloadBackend):
         target = self._get_target_slice(patch, session)
 
         futures = {}
-        for var in patch.data_vars:
-            assert isinstance(var, str)
+        for var in self._variables_to_write(zcube, patch, patch_id):
             future = self.writing_pool.submit(self._write_patch_variable, zcube, patch[var].data, var, target, patch_id)
             futures[future] = var
 

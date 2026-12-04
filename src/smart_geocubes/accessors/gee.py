@@ -178,6 +178,8 @@ class GEEMosaicAccessor(RemoteAccessor):
         ee_col = ee.ImageCollection(self.collection)
         if self.is_temporal:
             ee_col = cast(ee.ImageCollection, ee_col.filterDate(idx.item.time))
+        # Only request the bands the datacube actually stores.
+        ee_col = cast(ee.ImageCollection, ee_col.select(self.channels))
         geom = ee.Geometry.Rectangle(idx.item.geobox.geographic_extent.boundingbox)
         ee_img = ee_col.mosaic().clip(geom)
 
