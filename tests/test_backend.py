@@ -148,6 +148,21 @@ def test_retries_propagates_keyboard_interrupt_immediately():
     assert len(calls) == 1  # not retried
 
 
+def test_retries_propagates_interpreter_shutdown_immediately():
+    calls = []
+
+    def f(idx):
+        calls.append(idx.id)
+        raise RuntimeError("cannot schedule new futures after interpreter shutdown")
+
+    backend = _make_backend(f)
+    with pytest.raises(RuntimeError, match="interpreter shutdown") as excinfo:
+        backend._download_from_source_with_retries(_make_idx("p1"))
+
+    assert len(calls) == 1  # not retried
+    assert excinfo.value.__cause__ is None  # not wrapped in the "5 tries" error
+
+
 # --- _write_patch_variable: NaN-border preservation ---------------------------------
 
 

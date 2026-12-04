@@ -173,11 +173,17 @@ class ThreadedBackend(DownloadBackend):
 
         futures = [self.download_pool.submit(self._download_in_pool, i) for i in idx]
 
-        done, not_done = wait(futures)
+        try:
+            done, not_done = wait(futures)
+        except BaseException as e:
+            logger.warning(f"Interrupted while waiting for downloads ({type(e).__name__}). Closing backend...")
+            self.close()
+            raise
+
         if len(not_done) > 0:
             raise RuntimeError(f"Downloading not completed for {len(not_done)} patches.")
 
-        # Check if any of the downloads raised an exception        for f in done:
+        # Check if any of the downloads raised an exception
         failed = [f for f in done if f.exception() is not None]
         if len(failed) > 0:
             raise RuntimeError(f"Downloading failed for {len(failed)} patches.") from failed[0].exception()
@@ -192,9 +198,15 @@ class ThreadedBackend(DownloadBackend):
         # Check how many tasks are currently in the queue
         queue_size = self.write_queue.qsize()
         logger.debug(f"{len(idx)} patches submitted for download. {queue_size} patches currently in the write queue.")
-        with self.write_queue.mutex:
-            if self.write_queue.unfinished_tasks > 0:
-                self.write_queue.all_tasks_done.wait()
-            else:
-                logger.debug("No patches currently being written. All submitted patches were written immediately.")
+        try:
+            with self.write_queue.mutex:
+                if self.write_queue.unfinished_tasks > 0:
+                    self.write_queue.all_tasks_done.wait()
+                else:
+                    logger.debug("No patches currently being written. All submitted patches were written immediately.")
+        except BaseException as e:
+            logger.warning(f"Interrupted while waiting for writes to complete ({type(e).__name__}). Closing backend...")
+            self.close()
+            raise
+
         logger.debug("All submitted patches downloaded and written.")

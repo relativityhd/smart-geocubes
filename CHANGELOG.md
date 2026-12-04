@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 - Integration tests are now skipped by default; run them with `pytest --integration`.
 - Fixed backends failing when a downloaded patch contains variables the datacube does not store.
 - `GEEMosaicAccessor.download_patch` now filters variables before downloading, so datasets that use only a subset of a collection's bands no longer download all of them.
+- Correctly catch interpreter shutdowns in threading module.
 
 ## v0.1.6
 

@@ -298,9 +298,12 @@ class DownloadBackend(abc.ABC):
             try:
                 patch = self.download_from_source(idx)
                 break
-            except (KeyboardInterrupt, SystemError, SystemExit) as e:
-                raise e
+            except (KeyboardInterrupt, SystemError, SystemExit):
+                raise
             except Exception as e:
+                # Handle interpreter shutdown errors separately, as they should not be retried
+                if isinstance(e, RuntimeError) and "interpreter shutdown" in str(e):
+                    raise
                 logger.error(f"{idx.id=}: {e=} at download retry {t}/5")
                 last_exception = e
         else:
