@@ -2,7 +2,7 @@
 # Visit https://bit.ly/cffinit to generate yours today!
 
 cff-version: 1.2.0
-title: Smart Geocubes
+title: "Smart-Geocubes: intelligent loading and caching of remote geospatial raster data"
 message: >-
   If you use this software, please cite it using the
   metadata from this file.
@@ -11,6 +11,19 @@ authors:
   - given-names: Tobias
     family-names: Hölzer
     email: tobiashoelzer@hotmail.com
+    orcid: 'https://orcid.org/0009-0005-9058-0882'
+  - given-names: Jonas
+    family-names: Küpper
+    email: jonas.kuepper@awi.de
+    orcid: 'https://orcid.org/0000-0001-6728-7411'
+  - given-names: Ingmar
+    family-names: Nitze
+    email: ingmar.nitze@awi.de
+    orcid: 'https://orcid.org/0000-0002-1165-6852'
+  - given-names: Guido
+    family-names: Grosse
+    email: guido.grosse@awi.de
+    orcid: 'https://orcid.org/0000-0001-5895-2141'
 identifiers:
   - type: url
     value: 'https://github.com/relativityhd/smart-geocubes'

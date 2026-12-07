@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## Unreleased
 
+## v0.1.7
+
 - Improve install documentation
 - Integration tests are now skipped by default; run them with `pytest --integration`.
 - Fixed backends failing when a downloaded patch contains variables the datacube does not store.
